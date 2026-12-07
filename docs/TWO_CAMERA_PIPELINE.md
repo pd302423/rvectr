@@ -46,6 +46,13 @@ Your board has **8 × 11 printed squares** (7 × 10 inner corners). Measure four
 squares in a row with a ruler, divide by four, and do this along both
 directions. Record the readings and ruler uncertainty. If the axes disagree beyond that uncertainty, reprint without stretching and repeat. Pass the verified square size as `--square-mm`; 70.7 below is only an example. Add an asymmetric physical mark at the border nearest the intended corner 0, and distinguish the +X and +Y directions.
 
+Both the squat run and the stick check compare the camera records' extrinsics
+board geometry. Use the same measured square size for every camera in the
+shared board frame. A record may specify the printed squares (8×11 or 11×8)
+or inner-corner counts (7×10 or 10×7), with `square_mm` and metre extrinsics.
+If an older record lacks this information, regenerate its extrinsics from the
+board recording and measured dimensions before using it for metric results.
+
 ## 2. Phone settings (same for calibration and exercise)
 
 - Rear main camera, 1×, 1080p at 60 fps if possible, the same orientation for every video.
@@ -211,6 +218,12 @@ moving marker in another view, export the corresponding frame for each time:
 uv run --no-sync rvectr frames --config "$pilot_dir/session.json" --time 9.2 --sync "$pilot_dir/sync/sync.json" --out "$pilot_dir/marker-frames"
 ```
 
+Frame export checks the requested time on every camera before saving the set.
+It rejects times outside a recording and requests inside a timestamp gap over
+2.5 times the local frame interval. Each PNG filename records the requested
+reference time, mapped camera time, and actual selected presentation time in
+seconds. Use the actual times when estimating reading uncertainty.
+
 Record its depth and measurement uncertainty in metres. Save a blank value when
 no defensible uncertainty is available; do not enter zero. Keep the video-based
 class judgement independent from the software output. The fixed match rule is
@@ -275,7 +288,7 @@ The numbered run folder contains the following files.
   is a parabola, and using many frames averages out the noise. The single
   lowest frame is not used: it is the frame with the luckiest noise, so it
   reads too deep. If the person rests at the bottom, the height is flat there.
-  A long resting interval can use the median level of its observed frames.
+  For a sustained resting interval the estimator uses the median observed height and timestamps the bottom halfway between the two ends of the steady interval. A gap over 0.1 s between the observed descent and recovery around the low region makes the bottom unclear.
   Both fits require observed movement into and back out of the dip. `bottom_model` in `reps_*.csv` says which
   was used: `parabola`, `plateau` (rested), or `none` (the bottom was not seen
   well enough, so the rep is unclear). A recording that stops while the person
@@ -383,7 +396,10 @@ annotation list. The report retains a row for every attempt, unmatched detection
 and diagnostic depths for rejected attempts. The marker error summary excludes
 rejected, unscorable and missing depths. Classification agreement excludes the
 reference. Read its numerator and denominator alongside the full attempted tally.
-The point for an accepted depth with unknown uncertainty has no error bar.
+The depth chart displays quality-valid measurements from eligible annotations,
+including the reference. A point with unknown uncertainty has no error bar.
+Rejected, unscorable and unsupported depths remain in the ledger and have no
+marker on the chart.
 
 The pilot's CSV files identify the attempt and camera combination. When the
 intended reference is missed or rejected, its row records the failure and the

@@ -250,3 +250,45 @@ def test_shared_vertical_error_projects_same_height_in_every_camera():
     np.testing.assert_allclose(measured[0], measured[1], atol=1e-12)
     np.testing.assert_allclose(measured[1], measured[2], atol=1e-12)
     assert np.std(measured[0]) == pytest.approx(0.004, rel=0.1)
+
+
+def test_camera_count_conditions_share_observations_by_physical_camera():
+    setup_kw = dict(white_px=0.7, slow_px=0.3, dropout=0.08,
+                    dropout_burst_probability=0.01, dropout_burst_frames=4,
+                    camera_bias_px=0.4, camera_translation_sigma_m=0.01,
+                    camera_rotation_sigma_deg=0.2)
+    runs = {}
+    for mode in ("side_1cam", "oblique_1cam", "two_cam", "three_cam"):
+        setup = eb.Setup(mode=mode, **setup_kw)
+        runs[mode] = eb.simulate_observations(setup, [0.30] * 4, np.random.default_rng(31))
+
+    full_times, full_pixels, full_mask, full_cameras, full_starts = runs["three_cam"]
+    for mode, indices in (("side_1cam", [0]), ("oblique_1cam", [1]), ("two_cam", [0, 1])):
+        times, pixels, mask, cameras, starts = runs[mode]
+        np.testing.assert_array_equal(times, full_times)
+        np.testing.assert_array_equal(starts, full_starts)
+        np.testing.assert_array_equal(pixels, full_pixels[:, indices])
+        np.testing.assert_array_equal(mask, full_mask[:, indices])
+        for camera, i in zip(cameras, indices):
+            for key in ("R", "t"):
+                np.testing.assert_array_equal(camera[key], full_cameras[i][key])
+
+
+def test_pace_conditions_share_frame_indexed_draws_but_keep_independent_sessions():
+    setup_kw = dict(white_px=0.7, slow_px=0.3, dropout=0.08,
+                    camera_translation_sigma_m=0.01, camera_rotation_sigma_deg=0.2)
+    controlled = eb.simulate_observations(eb.Setup(pace="controlled", **setup_kw),
+                                          [0.30] * 4, np.random.default_rng(22))
+    fast = eb.simulate_observations(eb.Setup(pace="fast", **setup_kw),
+                                    [0.30] * 4, np.random.default_rng(22))
+    common = min(len(controlled[0]), len(fast[0]))
+    np.testing.assert_array_equal(controlled[0][:common], fast[0][:common])
+    np.testing.assert_array_equal(controlled[2][:common], fast[2][:common])
+    for i in range(2):
+        np.testing.assert_array_equal(controlled[3][i]["R"], fast[3][i]["R"])
+        np.testing.assert_array_equal(controlled[3][i]["t"], fast[3][i]["t"])
+    # Different independently seeded sessions do not reuse the same observation.
+    other_session = eb.simulate_observations(eb.Setup(pace="controlled", **setup_kw),
+                                             [0.30] * 4, np.random.default_rng(23))
+    assert not np.array_equal(controlled[2], other_session[2]) or not np.array_equal(
+        controlled[1], other_session[1])

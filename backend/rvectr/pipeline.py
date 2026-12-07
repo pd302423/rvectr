@@ -17,7 +17,7 @@ from pathlib import Path
 import numpy as np
 
 from . import experiment, flashsync, oneview, pose2d, squat
-from .configuration import load_camera_calibration, load_capture_config
+from .configuration import check_shared_board, load_camera_calibration, load_capture_config
 from .geometry import triangulate_points
 from .kinematics import JOINT_NAMES
 from .media import probe
@@ -511,6 +511,10 @@ def _plot_views(path, info):
     width = 0.8 / max(len(names), 1)
     for k, name in enumerate(names):
         rows = [r for r in info["rows"] if r["condition"] == name and r.get("depth_m") is not None and r.get("rep") is not None]
+        if "annotation_ids" in info:
+            rows = [r for r in rows if r.get("quality_valid") and r.get("label") in ("match", "shallow")]
+        else:
+            rows = [r for r in rows if r.get("outcome") in ("reached_reference", "shallower")]
         x = np.array([r["rep"] for r in rows], float) - 0.4 + width * (k + 0.5)
         depth = np.array([r["depth_m"] for r in rows]) * 100
         error = np.array([r["depth_se_m"] if r.get("depth_se_m") is not None else np.nan for r in rows]) * 100
@@ -522,7 +526,7 @@ def _plot_views(path, info):
 
     if "annotation_ids" in info:
         axis.set_xticks(np.arange(1, len(info["annotation_ids"])+1), info["annotation_ids"], rotation=25)
-        axis.set_xlabel("Independent attempt ID (empty slot = no detected depth)")
+        axis.set_xlabel("Independent attempt ID (empty slot = no accepted depth)")
     else:
         axis.set_xlabel("Repetition in all-camera reconstruction (legacy diagnostic)")
 
@@ -568,6 +572,7 @@ def _cameras(config, paths, metadata):
     frames_ids = {r["board_frame_id"] for r in records}
     if len(frames_ids) != 1:
         raise ValueError("Cameras were calibrated against different board frames")
+    check_shared_board(records)
     ups = [tuple(r.get("up_axis_board") or ()) for r in records]
     if not ups[0] or len(set(ups)) != 1:
         raise ValueError("Calibrations must agree on the vertical (up_axis_board); recalibrate extrinsics")
@@ -936,26 +941,75 @@ def _plot_sync(record, names, path):
     plt.close(figure)
 
 
+def _nearest_supported_frame(pts, target, camera_id):
+    if not np.isfinite(target) or target < pts[0] or target > pts[-1]:
+        raise ValueError(f"{camera_id}: requested {target:g} s outside recording [{pts[0]:g}, {pts[-1]:g}] s")
+    right = int(np.searchsorted(pts, target))
+    if pts[right] == target:
+        return right
+    left = right - 1
+    # Estimate the local cadence on either side, excluding the interval under test.
+    # A transition from a faster to a slower rate may legitimately use the slower cadence.
+    intervals = np.diff(pts)
+    neighbours = [intervals[max(0, left - 4):left], intervals[right:right + 4]]
+    periods = [np.median(side) for side in neighbours if len(side)]
+    if periods and intervals[left] > 2.5 * max(periods) + 1e-6:
+        raise ValueError(f"{camera_id}: requested {target:g} s falls in a timestamp gap "
+                         f"from {pts[left]:g} to {pts[right]:g} s")
+    return left if target - pts[left] <= pts[right] - target else right
+
+
 def extract_frames(config_path, paths, reference_time_s, out_dir, sync_json=None):
-    """Save each camera's frame nearest a reference time (for marking points by hand)."""
+    """Preflight all camera clocks before exporting one set of marker frames."""
     import cv2
+    import os
+    from tempfile import TemporaryDirectory
     from .media import frames as iterate
+
     config = load_session(config_path)
-    syncs = None
-    if sync_json:
-        syncs = json.loads(Path(sync_json).read_text())["alignments"]
-    saved = []
-    for index, camera in enumerate(config["cameras"]):
+    cameras = config["cameras"]
+    syncs = json.loads(Path(sync_json).read_text())["alignments"] if sync_json else None
+    if syncs is not None and (len(syncs) != len(cameras) or any(s.get("status") == "failed" for s in syncs)):
+        raise ValueError("Supply successful synchronization for every camera in this take")
+    targets = []
+    for index, camera in enumerate(cameras):
         path = paths.video(camera["video"])
         info = probe(path)
-        target = reference_time_s if not syncs else float(flashsync.to_other([reference_time_s], syncs[index])[0])
-        nearest = int(np.argmin(np.abs(info["pts"] - target)))
-        for frame_index, stamp, frame in iterate(path, info):
-            if frame_index == nearest:
-                out = Path(out_dir) / f"{camera['id']}_t{reference_time_s:.3f}.png"
-                out.parent.mkdir(parents=True, exist_ok=True)
-                cv2.imwrite(str(out), frame)
-                saved.append({"camera": camera["id"], "file": str(out), "camera_time_s": stamp,
-                              "requested_camera_time_s": target})
-                break
+        target = reference_time_s if syncs is None else float(flashsync.to_other([reference_time_s], syncs[index])[0])
+        nearest = _nearest_supported_frame(info["pts"], target, camera["id"])
+        targets.append((camera["id"], path, info, target, nearest))
+
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    saved = []
+    with TemporaryDirectory(dir=out_dir) as stage:
+        staging = Path(stage)
+        for camera_id, path, info, target, nearest in targets:
+            for index, stamp, frame in iterate(path, info):
+                if index == nearest:
+                    name = f"{camera_id}_ref{reference_time_s:.6f}_requested{target:.6f}_actual{stamp:.6f}.png"
+                    if not cv2.imwrite(str(staging / name), frame):
+                        raise OSError(f"Could not encode marker frame for {camera_id}")
+                    saved.append({"camera": camera_id, "file": str(out_dir / name), "camera_time_s": stamp,
+                                  "requested_camera_time_s": target})
+                    break
+            else:
+                raise ValueError(f"{camera_id}: could not decode selected frame {nearest}")
+        # Keep existing images available for rollback if publishing any member fails.
+        published = []
+        try:
+            for item in saved:
+                dest = Path(item["file"])
+                backup = staging / (dest.name + ".previous")
+                if dest.exists():
+                    os.link(dest, backup)
+                (staging / dest.name).replace(dest)
+                published.append((dest, backup))
+        except OSError:
+            for dest, backup in reversed(published):
+                if backup.exists():
+                    backup.replace(dest)
+                else:
+                    dest.unlink()
+            raise
     return saved

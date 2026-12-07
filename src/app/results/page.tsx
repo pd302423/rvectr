@@ -95,9 +95,9 @@ export default function ResultsPage() {
           affect the result.
         </p>
         <p className="max-w-[65ch] leading-relaxed text-muted-foreground">
-          The chart reports the cutoff picked on the first half of the simulated sessions and then checked on the other
-          half. The table below shows something different: the software&apos;s fixed {DEFAULT_TOLERANCE_CM} cm rule
-          applied directly to the simulated squats. That rule was not tuned or tested with the two-half method.
+          Each bar shows the smallest simulated change in true depth that passed on the training grid. The held-out
+          counts show how the fitted cutoff performed at that depth. The fixed-rule table uses the pilot&apos;s
+          {" "}{DEFAULT_TOLERANCE_CM} cm tolerance for every squat.
         </p>
       </section>
 

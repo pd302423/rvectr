@@ -308,12 +308,32 @@ def _bottom_height(t, h, finite, smooth_h, segment, real, cap_m, max_gap_s, min_
     if not np.any(above < k) or not np.any(above > k):
         return fallback
 
+    # Check elapsed support between the two observed shoulders of this dip.
+    # Checking only the samples selected for the fit can hide a hole just
+    # beyond the fitted vertex, on the way to the opposite shoulder.
+    low_region = real[(real >= above[above < k][-1]) & (real <= above[above > k][0])]
+    if np.diff(t[low_region]).max() > max_gap_s + 1e-6:
+        return fallback
+
+    # A sustained hold can have several near-equal local minima. Use the
+    # whole observed steady interval, allowing small noise excursions within
+    # it. Duration separates a hold from the brief low band of a rounded dip.
+    flat = low_region[smooth_h[low_region] <= smooth_h[k] + cap_m / 3]
+    if len(flat) >= min_samples and t[flat[-1]] - t[flat[0]] >= 0.5:
+        steady = low_region[(low_region >= flat[0]) & (low_region <= flat[-1])]
+        return _observed_plateau(t, h, steady, ("cap", "cap"))
+
     def widen(step, cap):
         """Walk from k in one direction while the smoothed height stays low; return the last index and why we stopped."""
         i = k
         while True:
             if (i == segment[0] and step < 0) or (i == segment[-1] and step > 0):
                 return i, "edge"
+            # A removed timestamp span is just as unsupported as missing
+            # keypoints. The median filter is frame based, so catch elapsed-time
+            # gaps explicitly while growing the bottom window.
+            if abs(t[i + step] - t[i]) > max_gap_s + 1e-6:
+                return i, "missing"
             if not np.isfinite(smooth_h[i + step]):
                 return i, "missing"
             if abs(t[i + step] - t[k]) > 0.5:
@@ -336,6 +356,11 @@ def _bottom_height(t, h, finite, smooth_h, segment, real, cap_m, max_gap_s, min_
     fallback["stops"] = stops
     if len(used) < max(min_samples, 4):
         return fallback
+    # A parabola needs observed support on both limbs around this same low
+    # region. Fitting its descent side while the recovery side is hidden by a
+    # gap gives a plausible but unobserved vertex.
+    if "missing" in stops or "edge" in stops:
+        return fallback
     x = t[used] - t[k]                      # time measured from the lowest point
     design = np.column_stack([np.ones_like(x), x, x ** 2])
     coef, *_ = np.linalg.lstsq(design, h[used], rcond=None)
@@ -347,7 +372,7 @@ def _bottom_height(t, h, finite, smooth_h, segment, real, cap_m, max_gap_s, min_
     vertex_x = -c1 / (2 * c2) if c2 > 0 else np.nan
     vertex_inside = c2 > 0 and (x < vertex_x).sum() >= 2 and (x > vertex_x).sum() >= 2
     if not vertex_inside:                    # opens downwards or vertex outside: not a turning point
-        return _plateau(t, h, smooth_h, used, k, real, cap_m, max_gap_s, min_samples, stops, fallback)
+        return _plateau(t, h, smooth_h, used, k, cap_m, max_gap_s, min_samples, stops, fallback)
     vertex_h = c0 - c1 ** 2 / (4 * c2)
     # Error bar: scatter of the samples around the fit gives the coefficient covariance;
     # the delta method turns it into an error on the vertex height.
@@ -363,7 +388,7 @@ def _bottom_height(t, h, finite, smooth_h, segment, real, cap_m, max_gap_s, min_
             "stops": stops}
 
 
-def _plateau(t, h, smooth_h, used, k, real, cap_m, max_gap_s, min_samples, stops, fallback):
+def _plateau(t, h, smooth_h, used, k, cap_m, max_gap_s, min_samples, stops, fallback):
     """Bottom of a person resting at the bottom: the median of the flat part, or "none" if it cannot be trusted."""
     # A hole next to the bottom, or a window that ran into the edge of the dip (the recording started
     # or stopped while the person was down): we cannot tell what happened there, so do not guess.
@@ -374,11 +399,15 @@ def _plateau(t, h, smooth_h, used, k, real, cap_m, max_gap_s, min_samples, stops
         return fallback
     if len(flat) > 1 and np.diff(t[flat]).max() > max_gap_s + 1e-6:
         return fallback
+    return _observed_plateau(t, h, flat, stops)
+
+
+def _observed_plateau(t, h, flat, stops):
     values = h[flat]
     centre = float(np.median(values))
     sigma = 1.4826 * float(np.median(np.abs(values - centre)))   # robust spread (median absolute deviation)
-    bottom_s = float(np.median(t[flat]))
-    nearest = int(real[np.argmin(np.abs(t[real] - bottom_s))])
+    bottom_s = float((t[flat[0]] + t[flat[-1]]) / 2)
+    nearest = int(flat[np.argmin(np.abs(t[flat] - bottom_s))])
     # 1.2533 = sqrt(pi/2): the median of n noisy samples is that much less precise than their mean.
     return {"index": nearest, "time": bottom_s, "height": centre, "observed": True, "samples": int(len(flat)),
             "max_gap_s": float(np.diff(t[flat]).max()) if len(flat) > 1 else np.nan,

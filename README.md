@@ -70,7 +70,13 @@ motion-dependent noise, phone timing offsets, shared camera biases and
 per-camera calibration errors. These are sensitivity settings, not measured
 phone error rates. The baseline is 60 fps; the frame-rate sensitivity uses
 30 fps. The camera layout is side-on plus a 45° oblique view, with a mirrored
-oblique third view when enabled.
+oblique third view when enabled. Comparisons across camera counts pair frame
+phase, per-camera keypoint noise, dropout masks, calibration perturbations and
+take-wide random effects by physical camera identity. The oblique camera keeps
+the same identity when simulated alone, and the mirrored view has its own. Pace
+conditions reuse frame-indexed random variates and calibration draws over their
+shared frames; rep timing, motion, recording duration and projected pixels still
+differ. Separate held-out sessions use independent random streams.
 
 For the best-threshold comparison, matching sessions are split in half: the
 first half sets one cutoff and selects the first tested depth-grid point meeting

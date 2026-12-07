@@ -14,7 +14,9 @@ The simulated world
   (-z) by 0.5 x `d(t)`. The motion is a raised cosine: d = depth x sin^2(pi s / 2T).
 * Each camera is a pinhole, level, 3.0 m from the person, lens height 1.0 m.
 * 2D keypoint errors (white noise, slow noise, posture bias, dropouts), a
-  sync error and calibration errors are added, then hips are triangulated,
+  sync error and calibration errors are added, then hips are triangulated.
+  Camera-count comparisons use common random draws keyed by physical camera
+  identity, so retained views see the same noise and missingness on a take,
   and the project's own rules in `squat.py` find and compare repetitions.
 
 Missing data is never filled in. A frame without both hips reconstructed is
@@ -271,18 +273,33 @@ def slow_noise(standard_normals, sigma, dt, tau):
 def simulate_observations(setup, depths, rng):
     """Everything the 2D detectors would report. Returns times, pixels [F,C,2,2], present [F,C,2], cameras."""
     dt = 1.0 / setup.fps
-    starts = rep_starts(setup, phase_s=rng.uniform(0, dt))        # random frame phase
+    # Derive independent source streams from one take seed. Camera count and
+    # ordering must not shift draws belonging to retained physical cameras.
+    phase_s = rng.uniform(0, dt)  # retain the original per-session frame-phase draw
+    take_seed = int(rng.integers(0, np.iinfo(np.uint64).max, dtype=np.uint64))
+
+    def source_rng(source, identity="take"):
+        return np.random.default_rng([take_seed, zlib.crc32(f"{source}|{identity}".encode())])
+
+    starts = rep_starts(setup, phase_s=phase_s)
     total = starts[-1] + 2 * setup.descent_s + setup.dwell_s + PAUSE_S
     times = np.arange(int(np.ceil(total / dt))) * dt
-    true_cameras = [make_camera(a) for a in camera_angles(setup)]
-    cameras = perturb_camera_calibration(true_cameras, setup, rng)
+    angles = camera_angles(setup)
+    identities = {"side_1cam": ["side"], "oblique_1cam": ["oblique"],
+                  "two_cam": ["side", "oblique"], "three_cam": ["side", "oblique", "mirrored_oblique"]}[setup.mode]
+    true_cameras = [make_camera(a) for a in angles]
+    cameras = [perturb_camera_calibration([camera], setup, source_rng("calibration", identity))[0]
+               for camera, identity in zip(true_cameras, identities)]
     n_cam = len(cameras)
     shape = (len(times), n_cam, 2, 2)                             # frame, camera, hip, (u, v)
-    # Always draw the same random numbers so settings can be compared on equal terms.
-    z_white = rng.standard_normal(shape)
-    z_slow = rng.standard_normal(shape)
-    z_drop = rng.random(shape[:3])
-    shared_height = rng.normal(0, setup.shared_vertical_sigma_m, len(times)) if setup.shared_vertical_sigma_m else None
+    z_white = np.stack([source_rng("white", identity).standard_normal((len(times), 2, 2))
+                        for identity in identities], axis=1)
+    z_slow = np.stack([source_rng("slow", identity).standard_normal((len(times), 2, 2))
+                       for identity in identities], axis=1)
+    z_drop = np.stack([source_rng("dropout", identity).random((len(times), 2))
+                       for identity in identities], axis=1)
+    shared_height = (source_rng("shared_height").normal(0, setup.shared_vertical_sigma_m, len(times))
+                     if setup.shared_vertical_sigma_m else None)
     pixels = np.zeros(shape)
     for c in range(n_cam):
         if setup.sync_offsets_frames:
@@ -309,10 +326,11 @@ def simulate_observations(setup, depths, rng):
         pixels += slow_noise(z_slow, setup.slow_px, dt, setup.slow_tau_s)
     if setup.camera_bias_px:
         # Camera-specific keypoint bias persists across the take and is shared by both hips.
-        pixels += rng.normal(0, setup.camera_bias_px, (1, n_cam, 1, 2))
+        pixels += np.stack([source_rng("camera_bias", identity).normal(0, setup.camera_bias_px, (1, 1, 2))
+                            for identity in identities], axis=1)
     present = z_drop >= setup.dropout                             # False = this hip missing in this camera
     if setup.dropout_burst_probability and setup.dropout_burst_frames:
-        burst_starts = np.flatnonzero(rng.random(len(times)) < setup.dropout_burst_probability)
+        burst_starts = np.flatnonzero(source_rng("dropout_bursts").random(len(times)) < setup.dropout_burst_probability)
         for frame in burst_starts:
             present[frame:min(len(times), frame + setup.dropout_burst_frames), :, :] = False
     return times, pixels, present, cameras, starts
