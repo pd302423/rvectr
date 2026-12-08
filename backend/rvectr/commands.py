@@ -161,7 +161,7 @@ def run(argv):
 
 
 def check_points(argv):
-    from .configuration import load_camera_calibration
+    from .configuration import check_shared_board, load_camera_calibration
     from .pipeline import load_session, measure_points
     from .media import probe
     parser = argparse.ArgumentParser(prog="rvectr check-points",
@@ -175,6 +175,7 @@ def check_points(argv):
     cameras = {c["id"]: load_camera_calibration(paths.calibration_file(c["calibration"]), c["id"],
                                                 probe(paths.video(c["video"]))["image_size"])
                for c in config["cameras"]}
+    check_shared_board(list(cameras.values()))
     result = measure_points(json.loads(args.points.read_text()), cameras)
     if args.out:
         write_json(args.out, result)
@@ -189,13 +190,17 @@ def frames(argv):
     from .pipeline import extract_frames
     parser = argparse.ArgumentParser(prog="rvectr frames", description=(
         "Save synchronized frames for marking points. Supply --sync sync.json so the images show the same "
-        "reference-camera time. The filenames identify the camera and requested time."))
+        "reference-camera time. The filenames identify the camera, reference time, requested camera time and actual time."))
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--time", type=float, required=True, help="seconds on the reference (first) camera")
     parser.add_argument("--sync", type=Path, help="sync.json from a run or from `rvectr sync`")
     parser.add_argument("--out", type=Path, default=Path("frames"))
     args = parser.parse_args(argv)
-    for item in extract_frames(args.config, RuntimePaths.discover(), args.time, args.out, args.sync):
+    try:
+        saved = extract_frames(args.config, RuntimePaths.discover(), args.time, args.out, args.sync)
+    except ValueError as error:
+        parser.error(str(error))
+    for item in saved:
         print(f"{item['camera']}: {item['file']} (camera time {item['camera_time_s']:.3f} s)")
     return 0
 

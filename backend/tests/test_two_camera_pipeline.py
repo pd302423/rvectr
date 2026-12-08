@@ -319,6 +319,7 @@ def prepare_full_run(tmp_path, monkeypatch):
         write_video(data / f"cam{index + 1}.mp4", [np.full((height, width), v, np.uint8) for v in levels], rate)
         record = {**{k: (v.tolist() if isinstance(v, np.ndarray) else v) for k, v in camera.items()},
                   "camera_id": f"cam{index + 1}", "status": "passed", "recording_mode_verified": True,
+                  "board": {"squares": "8x11", "square_mm": SQUARE_M * 1000},
                   "up_axis_board": [0.0, -1.0, 0.0]}
         (calibration / f"cam{index + 1}.json").write_text(json.dumps(record))
         obs = observe(world_times, skeleton(world_times), camera, 0.5, rng)

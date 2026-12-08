@@ -311,7 +311,7 @@ def chart_1():
     ax.set_xlim(-0.6, 3.6)
     ax.set_ylim(0, chart_max + chart_max * 0.08)
     ax.set_yticks(range(0, chart_max + 1, 5))
-    ax.set_ylabel(MDD_NAME, fontsize=LABEL_PT, labelpad=10)
+    ax.set_ylabel("Simulated depth change (mm)", fontsize=LABEL_PT, labelpad=10)
     c.save(cid)
     write_csv(f"{cid}.csv", ["Setup", f"{PACE_NAME['controlled']}: {MDD_NAME}", f"{PACE_NAME['fast']}: {MDD_NAME}"],
               [[name, "not reached" if values[(m, "controlled")] is None else f"{values[(m, 'controlled')]:.1f}",
@@ -588,7 +588,7 @@ def chart_6():
     (ax,) = c.grid(left_in=1.3, right_in=0.6, axis_in=1.15)
     style_axes(ax)
     ax.axvline(line_cm, color=TEXT, linestyle=(0, (5, 4)), linewidth=1.8, zorder=2)
-    ax.text(line_cm - 0.12, 101, f"decision line ({line_cm:.0f} cm)", ha="right", va="center", fontsize=SUB_PT,
+    ax.text(line_cm - 0.12, 82, f"decision line ({line_cm:.0f} cm)", ha="right", va="center", fontsize=SUB_PT,
             color=TEXT)
     for (mode, name, col, mk, lw, z) in series:
         plotted = [np.nan if value is None else value for value in data[mode]]

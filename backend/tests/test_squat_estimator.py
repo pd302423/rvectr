@@ -120,6 +120,36 @@ def test_no_frames_after_the_bottom_means_unclear():
         assert classified[1]["outcome"] == "unclear"
 
 
+def test_gap_across_the_low_region_needs_observed_descent_and_recovery():
+    # The test bottom is 274 mm against 300 mm reference depth. A missing interval
+    # covering the bottom must not allow a fit to classify the descent-side minimum.
+    for missing_timestamps in (False, True):
+        times, heights, bottoms = make_trace(
+            60, 2.0, depths=(0.300, 0.300, 0.274, 0.300),
+            noise_m=0.004, rng=np.random.default_rng(0),
+        )
+        # Include enough of the approach that a parabola can otherwise fit a
+        # plausible descent-side minimum across the missing low interval.
+        gap = (times >= bottoms[2] - 0.15) & (times <= bottoms[2] + 0.15)
+        if missing_timestamps:
+            times, heights = times[~gap], heights[~gap]
+        else:
+            heights[gap] = np.nan
+
+        reps, _ = squat.segment_reps(times, heights, standing=STANDING_M)
+        scored, _ = squat.classify(reps, 1, 0.03)
+        assert scored[2]["outcome"] == "unclear"
+        assert not scored[2]["bottom_observed"]
+        # The reference and the complete-data 274 mm repetition remain measurable.
+        control_t, control_h, _ = make_trace(
+            60, 2.0, depths=(0.300, 0.300, 0.274, 0.300),
+            noise_m=0.004, rng=np.random.default_rng(0),
+        )
+        control, _ = squat.segment_reps(control_t, control_h, standing=STANDING_M)
+        assert control[2]["bottom_observed"]
+        assert squat.classify(control, 1, 0.03)[0][2]["outcome"] == "reached_reference"
+
+
 def test_strong_noise_does_not_invent_repetitions():
     for descent_s in PACES:
         _, _, extra = noisy_sessions(descent_s, 40, 0.0083)
@@ -151,15 +181,49 @@ def observed_errors(descent_s, n_sessions, noise_m, **trace_options):
 
 
 def test_resting_at_the_bottom_is_not_unclear_and_the_error_is_small():
-    # KNOWN GAP: the brief asked for bottom_model "plateau" and an error under 1 mm here. With the rule as
-    # specified the parabola fitted to the flat bottom is still accepted (it opens upwards with its vertex
-    # inside the samples) and reads about 1.3 mm too deep, so those two targets are not met.
     times, h, _ = make_trace(60, 2.0, dwell_s=1.5)
     reps, _ = squat.segment_reps(times, h)
     assert len(reps) == len(DEPTHS) and unclear_share(reps) == 0
     for rep, depth in zip(reps, DEPTHS):
-        assert rep["bottom_model"] in ("parabola", "plateau")
-        assert abs(rep["depth_m"] - depth) < 0.002
+        assert rep["bottom_model"] == "plateau"
+        assert abs(rep["depth_m"] - depth) < 0.001
+
+
+def test_held_bottom_timestamp_is_midpoint_of_observed_steady_interval():
+    times, heights, annotated_bottoms = make_trace(60, 2.0, dwell_s=1.5)
+    reps, _ = squat.segment_reps(times, heights)
+    assert len(reps) == len(DEPTHS)
+    for rep, annotated in zip(reps, annotated_bottoms):
+        assert rep["bottom_model"] == "plateau"
+        assert abs(rep["bottom_s"] - annotated) < 0.01
+
+
+def test_noisy_held_bottom_is_unobserved_when_gap_or_recording_edge_hides_interval():
+    for boundary in ("gap", "edge"):
+        times, heights, annotated = make_trace(
+            60, 2.0, dwell_s=1.5, noise_m=0.004, rng=np.random.default_rng(42),
+        )
+        if boundary == "gap":
+            hole = (times >= annotated[1] - 0.10) & (times <= annotated[1] + 0.10)
+            heights[hole] = np.nan
+        else:
+            keep = times <= annotated[-1] + 0.25
+            times, heights = times[keep], heights[keep]
+        reps, _ = squat.segment_reps(times, heights)
+        target = reps[1] if boundary == "gap" else reps[-1]
+        assert not target["bottom_observed"]
+        assert target["bottom_model"] == "none"
+
+
+def test_noisy_hold_requires_unbroken_support_through_the_full_low_region():
+    for seed in (0, 2, 6, 11, 19):
+        t, h, bottom = make_trace(depths=(0.3,), dwell_s=1.5, noise_m=0.004, rng=np.random.default_rng(seed))
+        complete = squat.segment_reps(t, h)[0][0]
+        assert complete["bottom_observed"] and abs(complete["bottom_s"] - bottom[0]) < 0.15
+        visible = np.abs(t - bottom[0]) >= 0.15
+        for ts, heights in ((t, np.where(visible, h, np.nan)), (t[visible], h[visible])):
+            rep = squat.segment_reps(ts, heights)[0][0]
+            assert not rep["bottom_observed"]
 
 
 def test_plateau_bottoms_are_unbiased_and_resting_with_noise_is_rarely_unclear():
