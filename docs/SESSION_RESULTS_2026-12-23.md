@@ -1,6 +1,6 @@
 # Two-Camera + SMPL Session Summary (2026-12-23)
 
-This note records aggregate, non-personal results and pipeline updates from the 2026-12-23 two-camera squat capture session. Raw recordings, calibration images, SMPL model weights/meshes, side-by-side videos, and exhibition banners are intentionally kept **outside Git**.
+This note records aggregate, non-personal results and pipeline updates from the 2026-12-23 two-camera squat capture session. Raw recordings, calibration images, SMPL model weights/meshes, unblurred videos, and exhibition banners are intentionally kept **outside Git**. Face-blurred (anonymized, audio-stripped) side-by-side comparison videos are linked below.
 
 > **Honesty & Scale Caveats**
 > - **Provisional scale (`*`):** The printed checkerboard square size has not yet been verified with a ruler; a `70.0 mm` placeholder was used. Multiply every metric length (`cm*`, `mm*`) by `(actual_square_mm / 70.0)`. Scale-free quantities (rep counts, pixel residuals, percentages, rotation angles) are unaffected.
@@ -49,3 +49,10 @@ This note records aggregate, non-personal results and pipeline updates from the 
 
 - Both fits ran with `gender_model: "male"`, shared shape parameters, `timestamps_preserved: true`, and `units: "metres"`.
 - Spine, head, neck, collars, hands, and toes are unobserved in COCO17 and regularized to neutral anatomical posture; ankle pitch/roll is leveled parallel to the floor for visualization only without shifting observed joints.
+
+## Anonymized Side-by-Side Videos (Face-Blurred, Audio-Stripped)
+
+- [Take 1 — Free Squats (9 reps, 2.55 MB)](./media/side_by_side_take1_free_ANONYMIZED_PROVISIONAL.mp4) — 4-panel sync (`Cam 1 Oblique | Cam 2 Front | SMPL Male Front | SMPL Male Side`) with pelvis-drop trace (`provisional 70 mm sq scale`).
+- [Take 2 — Stool Target (6 reps, 1.60 MB)](./media/side_by_side_take2_stool_ANONYMIZED_PROVISIONAL.mp4) — same 4-panel layout (`provisional 70 mm sq scale`).
+
+*(Participant faces in both real-camera panels are irreversibly blurred with mosaic + Gaussian blur using RTMPose head keypoints aligned via clap audio sync; audio and container metadata are stripped.)*
