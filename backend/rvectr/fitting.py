@@ -208,15 +208,19 @@ def _segments(active, timestamps):
         yield start, len(active)
 
 
-def _load_model(model_dir, device):
+def _load_model(model_dir, device, gender="neutral"):
     import smplx
 
+    gender = str(gender).lower()
+    if gender not in {"neutral", "male", "female"}:
+        raise ValueError(f"Unsupported SMPL gender model: {gender!r}")
+    filename = f"SMPL_{gender.upper()}.pkl"
     model_dir = Path(model_dir).resolve()
-    if (model_dir / "smpl" / "SMPL_NEUTRAL.pkl").is_file():
+    if (model_dir / "smpl" / filename).is_file():
         model_dir /= "smpl"
-    if not (model_dir / "SMPL_NEUTRAL.pkl").is_file():
-        raise FileNotFoundError(f"Official neutral SMPL model missing: {model_dir / 'SMPL_NEUTRAL.pkl'}")
-    model = smplx.SMPL(str(model_dir), gender="neutral", num_betas=10, batch_size=1,
+    if not (model_dir / filename).is_file():
+        raise FileNotFoundError(f"Official {gender} SMPL model missing: {model_dir / filename}")
+    model = smplx.SMPL(str(model_dir), gender=gender, num_betas=10, batch_size=1,
                        create_betas=False, create_global_orient=False,
                        create_body_pose=False, create_transl=False).to(device)
     for parameter in model.parameters():
@@ -311,8 +315,8 @@ def _optimize(joint_model, beta, orient, pose, translation, targets, weights,
 
 
 def fit_smpl(xyz, confidence, timestamps, model_dir: Path, output_dir: Path,
-             device="auto", iterations=100, *, export_vertices=False,
-             export_keyframe=False) -> dict[str, Any]:
+             device="auto", iterations=100, *, gender="neutral",
+             export_vertices=False, export_keyframe=False) -> dict[str, Any]:
     """Fit verified metric COCO17 triangulation, keeping every original timestamp.
 
     ``iterations`` is the maximum per motion window; shape uses at most 80.
@@ -358,7 +362,7 @@ def fit_smpl(xyz, confidence, timestamps, model_dir: Path, output_dir: Path,
             selected_device = str(torch.device(device))
         if selected_device.startswith("cuda") and not torch.cuda.is_available():
             raise RuntimeError("CUDA was requested but this PyTorch environment has no available CUDA device")
-        model = _load_model(model_dir, selected_device)
+        model = _load_model(model_dir, selected_device, gender=gender)
         joint_model = _JointModel(model)
         beta = np.zeros(joint_model.basis.shape[-1], dtype=np.float32)
         rest = joint_model.rest.cpu().numpy()
@@ -463,7 +467,7 @@ def fit_smpl(xyz, confidence, timestamps, model_dir: Path, output_dir: Path,
         "fitted_frames": int(supported.sum()), "estimated_frames": int((active & ~supported).sum()),
         "unavailable_frames": int((~active).sum()), "device": selected_device,
         "timestamps_preserved": True, "scale": 1.0, "units": "metres",
-        "coordinate_frame": "unchanged_input_reconstruction_frame", "gender_model": "neutral",
+        "coordinate_frame": "unchanged_input_reconstruction_frame", "gender_model": str(gender).lower(),
         "shape_is_shared": True, "shape_fit_objective": shape_loss,
         "max_estimated_gap_seconds": MAX_ESTIMATED_GAP_SECONDS,
         "min_observation_confidence": MIN_CONFIDENCE,
