@@ -588,6 +588,36 @@ def _sync(config, video_paths, metadata, run):
                           "drift_rate": 0.0, "anchor_s": 0.0,
                           "mapping": "reference_time = other_time + offset_s"})
         record = {"method": "manual", "alignments": syncs}
+    elif settings["method"] in {"clap", "audio"}:
+        from .media import decode_audio
+        from .sync import estimate_audio_offset
+
+        audio = []
+        for path, info in zip(video_paths, metadata):
+            if info.get("audio") is None:
+                audio.append(None)
+            else:
+                samples, sr = decode_audio(path)
+                audio.append((samples, sr, float(info["audio"].get("start_time", 0.0))))
+        if not audio or audio[0] is None:
+            raise RuntimeError("Clap/audio sync failed: reference camera has no embedded audio")
+        syncs = [{"status": "reference", "offset_s": 0.0, "drift_rate": 0.0, "anchor_s": 0.0}]
+        for camera, other in zip(config["cameras"][1:], audio[1:]):
+            if other is None:
+                syncs.append({"status": "failed", "reason": f"{camera['id']}: no embedded audio for clap sync"})
+                continue
+            ref_s, ref_sr, ref_t0 = audio[0]
+            oth_s, oth_sr, oth_t0 = other
+            if oth_sr != ref_sr:
+                syncs.append({"status": "failed", "reason": f"{camera['id']}: audio sample rate mismatch ({oth_sr} vs {ref_sr})"})
+                continue
+            est = estimate_audio_offset(ref_s, oth_s, ref_sr, ref_t0, oth_t0)
+            if est.get("status") == "unresolved":
+                syncs.append({"status": "failed", "reason": f"{camera['id']}: {est.get('reason', 'audio sync unresolved')}"})
+            else:
+                syncs.append({**est, "status": "audio_clap", "drift_rate": 0.0, "anchor_s": 0.0,
+                              "drift_checked": False})
+        record = {"method": "clap", "alignments": syncs}
     elif settings["method"] == "flash":
         rois = [settings["roi"].get(c["id"]) for c in config["cameras"]]
         record = flashsync.synchronize(video_paths, settings["start_window_s"], settings["end_window_s"], rois,
@@ -595,13 +625,13 @@ def _sync(config, video_paths, metadata, run):
         syncs = record["alignments"]
         _plot_sync(record, [c["id"] for c in config["cameras"]], run / "sync" / "brightness.png")
     else:
-        raise ValueError("sync.method must be 'flash' or 'manual'")
+        raise ValueError("sync.method must be 'clap', 'audio', 'flash', or 'manual'")
     write_json(run / "sync" / "sync.json", record)
     failed = [a for a in syncs if a["status"] == "failed"]
     if failed:
         raise RuntimeError("Synchronization failed: " + "; ".join(a.get("reason", "") for a in failed))
     scoring_pilot = bool(config.get("experiment", {}).get("annotations"))
-    if (settings.get("require_end") or scoring_pilot) and not all(a.get("drift_checked") for a in syncs[1:]):
+    if settings["method"] == "flash" and (settings.get("require_end") or scoring_pilot) and not all(a.get("drift_checked") for a in syncs[1:]):
         raise ValueError("The speed comparison requires one usable start and end flash per camera; inspect sync.json")
     return syncs
 

@@ -75,6 +75,11 @@ accuracy result.
 See docs/TWO_CAMERA_PIPELINE.md for the squat pipeline. The owner keeps a private
 audit of older files in the Git history.
 
+## Recording sync & body-model conventions (user preference — do not override)
+
+- Real recordings use a **clap (audio sync)**, **NOT** torch flashes. Never report "missing torch flashes" or "0 flash pulses" as a missing item or defect; preserve audio-sync offset/correlation/drift metadata instead.
+- For the male participant's 3D body fits, use the official **SMPL male model** (`SMPL_MALE.pkl`, `gender="male"`), never `SMPL_NEUTRAL.pkl`, with smooth-shaded rendering and flat-grounded feet (note that toe/ankle pitch is unobserved in COCO17 and is visualization-grounded to the floor plane).
+
 ## Luna delegation policy (user preference)
 
 - The parent agent owns architecture, task decomposition, acceptance criteria, integration, and final review.

@@ -170,6 +170,8 @@ take. Mark which target height each attempt used in the notebook.
 
 Check the sync on its own first:
 
+> **User recording note:** Real takes in this workspace use a **clap (audio sync)**, not torch flashes. Set `"sync": {"method": "clap"}` (or `"audio"`) in private session configs; `rvectr` uses FFT audio-energy correlation and records `exposure_alignment_verified: false` (since audio latency/drift are not exposure-certified).
+
 ```bash
 uv run --no-sync rvectr sync --config "$pilot_dir/session.json" --out "$pilot_dir/sync"
 ```
